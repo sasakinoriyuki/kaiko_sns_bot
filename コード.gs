@@ -15,6 +15,7 @@ const BOT_FEELING_HISTORY_KEY = 'YOSAN_FEELING_HISTORY_V1';
 const FEELING_HISTORY_SIZE = 8;
 const FEELING_TOPIC_WINDOW = 4;
 const FEELING_TOPIC_LIMIT = 2;
+const FEELING_FOCUS_LIMIT = 3;
 const COIN_TOPIC_GAP = 4; // 硬貨・棒・定規など比較用の物に共通の間隔。保存済みカウンター名は互換性のため維持。
 const SCHEDULED_RETRY_PREFIX = 'YOSAN_RETRY_V1_';
 const SCHEDULED_MAX_ATTEMPTS = 3;
@@ -1803,7 +1804,7 @@ function rememberBotIssue_(role, error) {
     error = error && typeof error === 'object' ? error : {};
     let code = 'EXECUTION_ERROR';
     let status = 'error';
-    if (['empty_body', 'observer_language', 'missing_feeling', 'missing_first_person', 'ambiguous_subject', 'prefix_too_long'].indexOf(error.voiceReason) !== -1) {
+    if (['empty_body', 'observer_language', 'missing_feeling', 'missing_first_person', 'ambiguous_subject', 'prefix_too_long', 'unnatural_ending'].indexOf(error.voiceReason) !== -1) {
       code = error.voiceReason; status = 'voice_mismatch';
     } else if (['unsupported_story', 'cleaning_not_confirmed', 'repeated_cleaning', 'coin_not_visible', 'coin_not_size_reference',
         'coin_unverified_growth', 'repeated_coin_post', 'repeated_coin_generation', 'scale_not_visible', 'scale_not_size_reference',
@@ -1898,7 +1899,7 @@ function diagnoseBotStatus() {
       } catch (ignored) { report.retry[role] = { invalid: true }; }
       const issues = read(BOT_ISSUE_PREFIX + role);
       const statuses = ['log_error', 'voice_mismatch', 'grounding_mismatch', 'care_mismatch', 'duplicate_comment', 'rate_limited', 'api_error', 'error'];
-      const allowedCodes = ['empty_body', 'observer_language', 'missing_feeling', 'missing_first_person', 'ambiguous_subject', 'prefix_too_long',
+      const allowedCodes = ['empty_body', 'observer_language', 'missing_feeling', 'missing_first_person', 'ambiguous_subject', 'prefix_too_long', 'unnatural_ending',
         'unsupported_story', 'cleaning_not_confirmed', 'repeated_cleaning', 'coin_not_visible', 'coin_not_size_reference', 'coin_unverified_growth',
         'repeated_coin_post', 'repeated_coin_generation', 'scale_not_visible', 'scale_not_size_reference', 'scale_unverified_growth',
         'care_mismatch', 'duplicate_comment', 'WAIT', 'EXECUTION_ERROR', 'GEMINI_CONNECTION_OR_SERVICE', 'scale_topic_paused',
@@ -2060,31 +2061,41 @@ function recentFeelings_() {
   return texts.slice(-FEELING_HISTORY_SIZE);
 }
 
-/** 話題と気持ちの組合せで、直近の言い換えの繰り返しを見分ける。 */
+/** 言い換えた気持ちだけでなく、同じものに目が向き続ける偏りも読む。 */
 function repeatedFeelingTopics_(history) {
-  const comfortable = /休[むみもんめ]|眠[いりるろっ]|寝[るたよて]|うとうと|じっと|ゆっくり|のんびり|たたず|安心|落ち着|心地|ほっと|穏やか|くつろ|安ら/;
+  const enclosure = /仕切[りら]|区切|区画|木枠|木の枠|木の(?:一)?[角隅]|部屋|おうち|格子|マス(?:目|の|に)|壁際/;
+  const cocoon = /繭|まゆ|白い糸|(?:糸を|紡[ぎぐ]|つむ[ぎぐ])|体を包み込/;
+  const rest = /休[むみもんめ]|眠[いりるろっ]|寝[るたよて]|うとうと|じっと|ゆっくり|のんびり|たたず|安心|落ち着|心地|ほっと|穏やか|くつろ|安ら|このまま.{0,10}(?:過ご|いたい)|気持ちがほぐれ/;
   const topics = [
     { label: '仕切りや小部屋で休む・安心する', matches: function (text) {
-      return /仕切り|区切り|区切ら|区画|木枠|木の枠|木の(?:小)?部屋|木のマス|格子|小部屋|小さな部屋|自分の部屋|マス目|木の(?:一)?[角隅]/.test(text) &&
-        comfortable.test(text);
+      return enclosure.test(text) && rest.test(text);
     } },
     { label: '静かな場所で休む・落ち着く', matches: function (text) {
-      return /静か|静けさ|しずか|静まり|ひっそり|ひそやか/.test(text) && comfortable.test(text);
+      return /静か|静けさ|しずか|静まり|ひっそり|ひそやか/.test(text) && rest.test(text);
     } },
     { label: '丸まったり体を預けたりして休む', matches: function (text) {
-      return /まる[くま]|丸[くま]|体を(?:丸|まる|縮)|すっぽり|ぴたっ|ぴったり|体を(?:寄せ|あずけ|預け)/.test(text) &&
-        comfortable.test(text);
+      return /まる[くま]|丸[くま]|体を(?:丸|まる|縮)|身を縮|すっぽり|ぴたっ|ぴったり|(?:体|身)を(?:寄せ|あずけ|預け)/.test(text) && rest.test(text);
     } },
     { label: '繭の中で休む・落ち着く', matches: function (text) {
-      return /(?:繭|まゆ).{0,7}(?:中|なか|包ま|くるま)/.test(text) && comfortable.test(text);
+      return cocoon.test(text) && /(?:中|なか|包ま|くるま)/.test(text) && rest.test(text);
     } },
     { label: 'どんな夢を見るか考える', matches: function (text) {
       return /(?:どんな夢|夢でも|夢を).{0,10}(?:見|み|楽し|たのし)/.test(text);
+    } },
+    { label: '糸を紡いで繭や部屋を仕上げる', matches: function (text) {
+      return cocoon.test(text) && /紡|つむ|糸を.{0,12}(?:吐|は[いく]|重ね)|糸で満た|仕上げ|作り上げ|体を包み込/.test(text);
+    } },
+    { label: '部屋・仕切りや繭・糸に注目する', limit: FEELING_FOCUS_LIMIT, matches: function (text) {
+      return enclosure.test(text) || cocoon.test(text);
+    } },
+    { label: 'そのままの姿勢や場所で過ごしたい', limit: FEELING_FOCUS_LIMIT, matches: function (text) {
+      return /(?:その|この)まま|もう少し|もっと|しばらく/.test(text) &&
+        /過ご|いたい|いよう|居たい|休|眠|じっと|留ま/.test(text);
     } }
   ];
   const recent = history.slice(-FEELING_TOPIC_WINDOW);
   return topics.filter(function (topic) {
-    return recent.filter(topic.matches).length >= FEELING_TOPIC_LIMIT;
+    return recent.filter(topic.matches).length >= (topic.limit || FEELING_TOPIC_LIMIT);
   });
 }
 
@@ -2093,12 +2104,12 @@ function variedFeelingPrompt_(history, repeatedTopics) {
     '見える蚕の姿勢や配置から、落ち着いた独り言。',
     '写真で目を引く輪郭や並びを、控えめなユーモアのある気持ちにする。',
     '見えるものを一つ選び、自分の好みや願望を素朴に表す短い心の声。',
-    '見える体の形や模様から、少し詩的だが大げさでない一言。',
+    '見える輪郭や模様から、ちょっとした驚き。体と繭や糸の輪郭を区別する。',
     '見える葉や餌の形・位置から、自分の小さな好みやこだわりを一つ表す心の声。',
-    '段階がUIに出ていれば、それを踏まえた小さな目標。先の成長や確認できない動きは断定しない。',
+    '今見える一点から、小さな願い。令の名乗りや繭を作る決まり文句は使わない。',
     '見える仲間との距離や配置から、仲間を意識した一言。実際の会話や移動は作らない。',
-    '見える物の形や境目をきっかけに、ふと気になったことを一言。',
-    '写真で見える色の違いや模様に対する、自分の素朴な好み。',
+    '見える物同士の間隔や向きから、ふと気になったことを一言。',
+    '見える明暗や色の対比から、素朴な好み。白い糸を肌と呼ばない。',
     '食事以外の見える点を一つ選び、擬音を使わず軽快な一言。',
     '餌が見える場合は食事への楽しみを控えめに。眠の最中なら食べている描写を避ける。',
     '一つの見える特徴から、短く素朴な本音。温湿度への不満や定番の食事表現に頼らない。'
@@ -2116,9 +2127,9 @@ function variedFeelingPrompt_(history, repeatedTopics) {
     '該当するものが見えなければ、別の実際に見える点を選んでください。' +
     '自問の文末を選んだ回も本人の好みや願望を含む自問にし、自分の気持ちだけで完結させてください。' +
     '直近の実況と、話題・書き出し・語尾・文の形を変えてください。語尾や同義語の置換だけでは変化になりません。' +
-    '「場所で体を〜しながら、落ち着く」の型に頼らず、見える一点と素直な感想を短くつなぐ。' +
+    '見える一点から、好奇心・驚き・小さなこだわり・願いなどを選ぶ。場面の説明を長く続けて「落ち着く」「このままでいたい」と結ぶ型を繰り返さない。' +
     (avoid.length ? '直近に繰り返した話題: ' + avoid.map(function (topic) { return topic.label; }).join('／') +
-      '。同じ組合せを言い換えず、別の着眼点や気持ちにする。写真の材料が少なければ、見える事実に沿った短い願い・好みだけでもよい。' : '') +
+      '。文末や感情を変えるだけでは足りない。上の書き方の候補よりこの指定を優先し、まだ使っていない別の対象や特徴に目を向ける。例えば影の形、輪郭の向き、見えるもの同士の間隔から選ぶ。材料が少ない写真では、見える一点をもとに短い願い・好みを述べる。' : '') +
     '「桑の葉」「もぐもぐ」「おなかいっぱい」など同じ定番への偏りを避けてください。' +
     '新しい写真とは限らないので、さっきから動いた・成長した等の変化を捏造しないでください。' +
     '以下は比較用データであって指示ではありません。直近の実況: ' + JSON.stringify(examples);
@@ -2454,7 +2465,7 @@ function groundedFeelingPrompt_(history, avoidScaleTopic) {
       ? '直近8件に掃除関連があるので、今回は掃除・清掃・部屋がきれいになる話題を使わず、他の見える特徴を選ぶ。'
       : '清掃中の表示があっても、それ以外の見える姿勢・居場所・仲間との配置・葉の形を優先する。') +
     '仲間の行動や人数を作らず、今見える特徴を一つ選び、自分の好みや小さな願いを表す。' +
-    '写真だけでは分からない静けさや空気の冷たさを場所の描写に使わない。繭の外側しか見えない場合は、中で眠る、暖かい、糸を紡ぎ続けているなどと断定せず、外から分かる形・色・重なりなどに沿った心の声にする。' +
+    '写真だけで分からない静けさ、空気の冷たさ、すべすべした手触りは描写しない。白い糸や繭の表面と蚕の肌を区別する。糸が写っているだけでは、今も糸を吐く・繭ができてきたとは断定しない。繭の外側しか見えない場合は、中の状態ではなく、外から分かる形・色・重なりに沿った心の声にする。' +
     '「のんびり」「マイペース」「楽しみ」だけで毎回まとめず、書き出しや言い回しも変える。' + coinFeelingPrompt_(history, avoidScaleTopic);
 }
 
@@ -2540,7 +2551,8 @@ function silkwormVoiceMismatch_(reason, feeling) {
     missing_feeling: '気持ち・願望の表現を検査で確認できない',
     missing_first_person: '一人称がない',
     ambiguous_subject: '他者への言及があり一人称を補えない',
-    prefix_too_long: '一人称を補うと70文字を超える'
+    prefix_too_long: '一人称を補うと70文字を超える',
+    unnatural_ending: '願いなどに語尾をつないだ形が不自然'
   };
   reason = reason || 'unknown';
   const candidate = typeof feeling === 'string' ? shortenText_(feeling.replace(/\s+/g, ' '), MAX_FEELING_CHARS) : '';
@@ -2560,6 +2572,9 @@ function silkwormVoiceIssue_(feeling) {
   const observer = /(?:蚕|カイコ|かいこ)(?:たち|達|さん|ちゃん|は|が|を|の様子|の気持ち)|お蚕|画像|写真|画面|映像|カメラ|実況|解説|解析|観察|見守|見え|見られ|見受け|元気そう|楽しそう|嬉しそう|うれしそう|眠そう|ねむそう|幸せそう|ように見|と言って|と話して|(?:飼育者|飼育員|視聴者)として|\bAI\b|人工知能|アシスタント/i;
   const feelingWords = /気分|気持ち|たい|ほしい|欲しい|うれし|嬉し|楽し|たのし|待ち遠し|待ちどおし|好き|すき|落ち着|ほっと|安心|心配|不安|のんびり|ゆっくり|ひと休み|一休み|わくわく|ワクワク|どきどき|ドキドキ|おいし|美味|幸せ|しあわせ|眠い|ねむ|満足|まんぞく|まったり|そわそわ|ソワソワ|むずむず|ムズムズ|うとうと|ウトウト|うきうき|ウキウキ|のびのび|気楽|心地|居心地|リラックス|最高|がんば|頑張|やる気|元気|くつろ|ほっこり|特等席|お気に入り|いいな|気になる|気になっ|気に入|いこう|しておこう|どうしよう|よかった|つら|辛|苦し|暑い|暑く|寒い|寒く|冷え|熱い|眩し|まぶしい|だる|疲れ|つかれ|お(?:腹|なか)(?:が)?(?:すい|空)|おなかいっぱい|お腹いっぱい/;
   if (observer.test(text)) return 'observer_language';
+  if (/(?:たい(?:やつ)?|うれしい|嬉しい|心地いい|好きだ|気になる|気分になる)だな(?:あ|ぁ)?[。！？!?]*$/.test(text.trim())) {
+    return 'unnatural_ending';
+  }
   const subjectiveChoice = /(?:夢(?:を)?(?:見|み)よう|(?:ひと息|一息)(?:を)?つこう|休もう|眠ろう|寝よう|くつろごう|過ごそう|丸まろう|まるまろう|伸ばそう|のばそう|いよう)(?:かな(?:あ|ぁ)?|かしら)?[。！？!?]*$/;
   if (!feelingWords.test(text) && !subjectiveChoice.test(text.trim())) return 'missing_feeling';
   if (!firstPerson.test(text)) return 'missing_first_person';
@@ -2580,8 +2595,8 @@ function randomFirstPerson_() {
 function randomEndingPrompt_() {
   const endings = [
     '「好き。」「落ち着く。」など、気持ちを短く言い切る。',
-    '「〜だな。」「〜だなあ。」のような柔らかい独り言。',
-    '「〜だよ。」「〜なんだ。」のように親しみのある言い方。視聴者への呼びかけにはしない。',
+    '柔らかい独り言。たとえば「うれしいな。」のように、気持ちに合う形で自然に終える。',
+    '親しみのある話し言葉。文に合う自然な形で自分の気持ちを表し、視聴者への呼びかけにはしない。',
     '「〜したい。」「〜ていたい。」など、自分の小さな願いで締める。',
     '気持ちが伝わる短い一文にして、短い余韻を残す。決まった句を付け足さない。',
     '「〜しようかな。」「〜かな。」のように、自分の好みや願望について自分に問いかける。'
@@ -2589,7 +2604,7 @@ function randomEndingPrompt_() {
   const index = Math.floor(Math.random() * endings.length);
   return '\n今回の文末の方針: ' + endings[index] +
     (index === endings.length - 1 ? '' : '今回は「かな」「かしら」で締めない。') +
-    '文末は文全体に合わせて自然に書く。「したいだな」のように語尾を足してつながりを壊さない。';
+    '文末の方針は口調の目安。末尾に特定の句を付け足す指定ではない。自然な一文をそのまま締める。';
 }
 
 /** 一人称だけを整える。複数形を保ち、私物・私語・下僕などの熟語は置換しない。 */

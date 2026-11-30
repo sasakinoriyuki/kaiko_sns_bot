@@ -2095,7 +2095,7 @@ test('気持ちの視点は12通りあり本文の話題を食事や温湿度だ
   }
   assert.equal(new Set(prompts).size, 12);
   assert.ok(prompts.some(text => text.includes('仲間')));
-  assert.ok(prompts.some(text => text.includes('色の違いや模様')));
+  assert.ok(prompts.some(text => text.includes('明暗や色の対比')));
   assert.ok(prompts.some(text => text.includes('食事以外')));
 });
 
@@ -4992,7 +4992,7 @@ test('一人称の調整だけではモデル・上限・名前の順番・ト�
 test('文末は6種類を同じ広さの区間から選び自問以外ではかなを抑える指示を出す', () => {
   const draws = Array.from({ length: 6 }, (_, i) => (i + 0.5) / 6);
   const h = preparedSchool({ randomValues: draws });
-  const expected = ['気持ちを短く言い切る', '柔らかい独り言', '親しみのある言い方', '自分の小さな願い', '短い余韻を残す', '自分に問いかける'];
+  const expected = ['気持ちを短く言い切る', '柔らかい独り言', '親しみのある話し言葉', '自分の小さな願い', '短い余韻を残す', '自分に問いかける'];
   expected.forEach((part, i) => {
     const prompt = h.context.randomEndingPrompt_();
     assert.ok(prompt.includes(part), part);
@@ -5155,5 +5155,53 @@ test('離れていない仲間の気配は使えても仲間との隔離を作�
   assert.ok(h.calls.console.some(line => line.includes('[unsupported_story]')));
   h.advance(60000);
   assert.equal(h.context.analyzeLatestImageAndLog().status, 'prepared');
+  assert.equal(h.calls.logs.length, 1);
+});
+
+test('休むから糸を紡ぐへ変えても同じ部屋と繭ばかりなら着眼点を切り替える', () => {
+  const history = ['ぼく、壁際でじっとしていたい。', 'わたし、白い糸の重なりの形が好き。', 'ぼく、隣の部屋が気になる。'];
+  const repeated = 'わたし、今は糸をしっかり紡ぎきりたい。';
+  const different = '小さな影が並ぶ形、ぼくはちょっと気になる。';
+  const h = preparedSchool({ properties: { ...CARE_PROPERTIES, YOSAN_FEELING_HISTORY_V1: JSON.stringify({ texts: history }) },
+    geminiResponses: [careResponse(repeated), careResponse(different)] });
+  const first = h.context.analyzeLatestImageAndLog({ triggerUid: 'school' });
+  assert.equal(first.status, 'duplicate_comment');
+  assert.ok(first.reason.includes('部屋・仕切りや繭・糸に注目する'));
+  assert.equal(first.retryScheduled, true);
+  assert.equal(h.calls.logs.length, 0);
+  const prompt = JSON.parse(h.calls.gemini[0].request.payload).contents[0].parts[0].text;
+  assert.ok(prompt.includes('まだ使っていない別の対象や特徴に目を向ける'));
+  assert.ok(history.every(text => !prompt.includes(text)));
+  h.advance(120000);
+  assert.equal(h.context.retrySchoolAnalysis({ triggerUid: 'retry' }).status, 'prepared');
+  assert.equal(h.state().feeling, different);
+  assert.equal(h.calls.gemini.length, 2);
+  assert.equal(h.calls.logs.length, 1);
+});
+
+test('一度の繭描写と自然な口調は採用し、糸を仕上げる言い換えは短い間隔なら見送る', () => {
+  const h = preparedSchool();
+  const thread = ['ぼく、白い糸をじょうずに重ねたい。', 'わたし、繭をしっかり作り上げたい。'];
+  const first = h.context.repeatedFeelingTopics_(thread.slice(0, 1));
+  assert.equal(first.length, 0);
+  const topics = h.context.repeatedFeelingTopics_(thread);
+  assert.ok(topics.some(topic => topic.label.includes('糸を紡いで') && topic.matches('ぼく、きれいに体を包み込みたい。')));
+  assert.ok(topics.every(topic => !topic.matches('ぼく、並んだ影の向きが気になる。')));
+});
+
+test('不自然な助動詞のつなぎを診断に残し自然な願いで再試行できる', () => {
+  const h = preparedSchool({ properties: CARE_PROPERTIES, geminiResponses: [
+    careResponse('ぼくはもう少しここで過ごしたいだな。'),
+    careResponse('わたし、もう少しここで過ごしたいな。')
+  ] });
+  const first = h.context.analyzeLatestImageAndLog({ triggerUid: 'school' });
+  assert.equal(first.status, 'voice_mismatch');
+  assert.equal(first.retryScheduled, true);
+  assert.equal(h.context.diagnoseBotStatus().recentIssues.school[0].code, 'unnatural_ending');
+  assert.equal(h.calls.logs.length, 0);
+  h.advance(120000);
+  assert.equal(h.context.retrySchoolAnalysis({ triggerUid: 'retry' }).status, 'prepared');
+  assert.equal(h.state().feeling, 'ぼく、もう少しここで過ごしたいな。');
+  assert.equal(h.context.silkwormVoiceIssue_('ぼく、この並びがお気に入りだな。'), null);
   assert.equal(h.calls.logs.length, 1);
 });
