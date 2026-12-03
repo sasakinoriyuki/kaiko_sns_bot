@@ -5205,3 +5205,51 @@ test('不自然な助動詞のつなぎを診断に残し自然な願いで再�
   assert.equal(h.context.silkwormVoiceIssue_('ぼく、この並びがお気に入りだな。'), null);
   assert.equal(h.calls.logs.length, 1);
 });
+
+test('高校生くらいの普段の口調を指示し、短い驚きやツッコミを本人の気持ちとして使える', () => {
+  const replies = ['わたし、あの丸さにはちょっとびっくり。', 'ぼく、あの影だけ長くておもしろい。'];
+  const h = preparedSchool({ properties: CARE_PROPERTIES, geminiResponses: replies.map(feeling => careResponse(feeling)) });
+  for (const expected of [replies[0].replace('わたし', 'ぼく'), replies[1]]) {
+    assert.equal(h.context.analyzeLatestImageAndLog().status, 'prepared');
+    assert.equal(h.state().feeling, expected);
+    h.advance(60000);
+  }
+  const prompt = JSON.parse(h.calls.gemini[0].request.payload).systemInstruction.parts[0].text;
+  assert.ok(prompt.includes('高校生が友だちと話すくらい'));
+  assert.ok(prompt.includes('15〜30文字'));
+  assert.ok(prompt.includes('流行語・過剰なテンションに頼らず'));
+  assert.equal(h.calls.gemini.length, 2);
+  assert.equal(h.calls.chats.length, 0);
+});
+
+test('硬い過去文をプロンプトから外し、外をのぞく言い換えの連続は別の話題に回す', () => {
+  const stiff = '白い繭のまわりの心地よさを味わうのが、わたしは好き。';
+  const history = [stiff, 'ぼく、隙間から外を眺めたい。', 'わたしは小さな窓の向こうをのぞいてみたい。'];
+  const h = preparedSchool({
+    properties: { ...CARE_PROPERTIES, YOSAN_FEELING_HISTORY_V1: JSON.stringify({ texts: history }) },
+    geminiResponses: [
+      careResponse('ぼく、すき間のむこうの様子をうかがってみたい。'),
+      careResponse('わたし、あの影だけ長いのがちょっとおもしろい。')
+    ]
+  });
+  const first = h.context.analyzeLatestImageAndLog({ triggerUid: 'school' });
+  assert.equal(first.status, 'duplicate_comment');
+  assert.ok(first.reason.includes('すき間から外をのぞく'));
+  assert.equal(first.retryScheduled, true);
+  assert.equal(h.calls.logs.length, 0);
+  const prompt = JSON.parse(h.calls.gemini[0].request.payload).contents[0].parts[0].text;
+  assert.ok(!prompt.includes(stiff));
+  assert.ok(prompt.includes('すき間から外をのぞく・様子をうかがう'));
+  h.advance(120000);
+  assert.equal(h.context.retrySchoolAnalysis({ triggerUid: 'retry' }).status, 'prepared');
+  assert.equal(h.calls.logs.length, 1);
+  assert.equal(h.calls.gemini.length, 2);
+});
+
+test('感想を後付けしたつながらない語尾を見送り、自然な好きは採用できる', () => {
+  const h = preparedSchool();
+  assert.equal(h.context.silkwormVoiceIssue_('ぼく、もう少し眺めてみたい好き。'), 'unnatural_ending');
+  assert.equal(h.context.silkwormVoiceIssue_('わたしはじっと見つめてしまううれしいな。'), 'unnatural_ending');
+  assert.equal(h.context.silkwormVoiceIssue_('わたし、あの丸い形が好き。'), null);
+  assert.equal(h.context.silkwormVoiceIssue_('ぼく、もう少しここにいたい。'), null);
+});
