@@ -5330,3 +5330,25 @@ test('話題順を有効にしても一人称をたまに使い、旧プレビ�
   assert.equal(h.calls.gemini.length, 2);
   assert.equal(h.context.diagnoseBotStatus().nextTopic, '温度');
 });
+
+test('5齢24.2℃で適温か迷う文は採用するが、快適と断定する文は見送る', () => {
+  const ui = { stageText: '蚕5齢（30日目）', temperatureText: '24.2 ℃', humidityText: '46.8 %', feedText: '19.8%' };
+  const h = preparedSchool({ randomDefault: 0.75, properties: { ...CARE_PROPERTIES, ENABLE_COMMENT_TOPIC_CYCLE: 'true' },
+    geminiResponses: [
+      careResponse('この温度でちょうどいい具合なのか、少しゆっくり休もうかな。', ui),
+      careResponse('この温度はちょうどいい。ちょっと安心した。', ui)
+    ]
+  });
+  assert.equal(h.context.analyzeLatestImageAndLog().status, 'prepared');
+  assert.equal(h.state().topicSequence, 0);
+  assert.equal(h.calls.logs.length, 1);
+  h.advance(60000);
+  assert.equal(h.context.analyzeLatestImageAndLog().status, 'care_mismatch');
+  assert.equal(h.context.diagnoseBotStatus().recentIssues.school[0].code, 'care_comfort_unconfirmed');
+  assert.equal(h.calls.logs.length, 1);
+  for (const text of ['この温度、ちょうどいいな。', 'この温度で快適か、でも気温はちょうどいい。']) {
+    assert.throws(() => h.context.validateRearingFeeling_(text, h.state().rearing),
+      err => err.careReason === 'care_comfort_unconfirmed');
+  }
+  assert.equal(h.calls.chats.length, 0);
+});

@@ -2210,7 +2210,7 @@ function nextTopicSequence_(config) {
 
 function topicCommentPrompt_(topic) {
   const directions = [
-    '今回は温度だけ。temperatureTextの実測値と現在の令・段階の目安に照らした一言にする。数値が読めないときは温度が気になる気持ちを表し、数字を作らない。',
+    '今回は温度だけ。temperatureTextの実測値と現在の令・段階の目安を比べる。範囲の記載がない目安は一点として扱う。値が目安から外れた回は、暑い・寒い・ちょうどよいと決めつけず、温度が気になるなど素直な一言にする。数値が読めないときは数字を作らない。',
     '今回は湿度だけ。humidityTextの実測値を材料にする。資料の目安を快適・不快の境界にせず、湿度が高い・低いからつらいと断定しない。値が不明なら数字を作らない。',
     '今回は餌だけ。feedTextに転記した残餌の表示があれば、餌の残り具合に対する気持ちを短く言う。本文はパーセントを読み上げない。不明なら餌が気になる程度に留める。眠・営繭・蛹・成虫では食べたい、食べている、と言わない。'
   ];
@@ -2481,7 +2481,14 @@ function validateRearingFeeling_(feeling, observation) {
     (reference.temperatureRange
       ? temperature >= reference.temperatureRange[0] && temperature <= reference.temperatureRange[1]
       : temperature === reference.temperatureC);
-  if (/(快適|温度.{0,8}ちょうど|温湿度.{0,8}ばっちり|温度.{0,8}いい感じ)/.test(text) && !comfortableByReference) throw rearingMismatch_('care_comfort_unconfirmed', feeling);
+  if (!comfortableByReference) {
+    // 疑問形だけを許可する。同じ文に快適さを断定する表現があれば見送る。
+    const comfort = /快適|(?:温度|室温|気温)[^。！？!?]{0,8}?ちょうど(?:いい|良い|よい)?(?:具合)?|温湿度[^。！？!?]{0,8}?(?:ばっちり|バッチリ)|(?:温度|室温|気温)[^。！？!?]{0,8}?いい感じ/g;
+    const question = /^(?:なのか(?:な)?|のか(?:な)?|だろうか|かな|かしら)(?:[、。！？!?]|$)/;
+    if (Array.from(text.matchAll(comfort)).some(function (match) {
+      return !question.test(text.slice(match.index + match[0].length));
+    })) throw rearingMismatch_('care_comfort_unconfirmed', feeling);
+  }
   const temperatures = Array.from(text.matchAll(/([+-]?\d+(?:\.\d+)?)\s*(?:℃|°\s*C|度)/g));
   if (temperatures.some(function (match) { return temperature === null || Number(match[1]) !== temperature; })) throw rearingMismatch_('care_temperature_mismatch', feeling);
   const humidities = Array.from(text.matchAll(/(\d+(?:\.\d+)?)\s*(?:%|パーセント)/g));
