@@ -5253,3 +5253,80 @@ test('感想を後付けしたつながらない語尾を見送り、自然な�
   assert.equal(h.context.silkwormVoiceIssue_('わたし、あの丸い形が好き。'), null);
   assert.equal(h.context.silkwormVoiceIssue_('ぼく、もう少しここにいたい。'), null);
 });
+
+test('4話題は投稿成功でだけ進み、同じ画像でも次の話題を解析する', () => {
+  const school = preparedSchool({ randomDefault: 0.75, properties: CARE_PROPERTIES,
+    geminiResponses: [
+      careResponse('この温度なら、ひと休みできそう。', { feedText: '残餌：38％' }),
+      careResponse('湿度79％か。なんだか気になるな。', { feedText: '38%' }),
+      careResponse('まだ葉っぱが残ってる。もう少し食べたいな。', { feedText: '38%' }),
+      careResponse('温度、今はこのくらいがいいな。')
+    ] });
+  school.context.configureCommentTopicCycle();
+  assert.equal(school.context.diagnoseBotStatus().nextTopic, '温度');
+  const personal = personalWithPrepared(school);
+  for (let i = 0; i < 4; i++) {
+    assert.equal(school.context.analyzeLatestImageAndLog().status, 'prepared');
+    assert.equal(school.state().topicSequence, i);
+    Object.assign(personal.values, school.values, { GEMINI_API_KEY: undefined, YOUTUBE_VIDEO_ID: 'J1XMapSSHeI' });
+    assert.equal(personal.context.previewPreparedComment().status, 'preview');
+    assert.equal(personal.context.diagnoseBotStatus().nextTopic, ['温度', '湿度', '餌', '豆知識'][i]);
+    assert.equal(personal.context.postPreparedCommentToYouTube().youtube, 'sent');
+    assert.equal(JSON.parse(personal.values.YOSAN_LIMITS_V1).youtube.topicSequence, i + 1);
+    assert.equal(personal.context.postPreparedCommentToYouTube().status, 'waiting_analysis');
+    Object.assign(school.values, {
+      YOSAN_LIMITS_V1: personal.values.YOSAN_LIMITS_V1, YOSAN_STATE_V1: personal.values.YOSAN_STATE_V1
+    });
+    school.advance(3600000);
+    personal.advance(3600000);
+  }
+  assert.equal(school.calls.gemini.length, 3);
+  assert.ok(school.calls.logs[3][2].includes('繭の糸'));
+  assert.ok(!school.calls.logs[0][2].startsWith('ぼく'));
+  assert.equal(school.context.analyzeLatestImageAndLog().status, 'prepared');
+  assert.equal(school.state().topicSequence, 4);
+  assert.equal(school.context.diagnoseBotStatus().nextTopic, '温度');
+  school.context.configureCommentTopicCycle();
+  assert.equal(JSON.parse(school.values.YOSAN_LIMITS_V1).youtube.topicSequence, 4);
+});
+
+test('投稿できないと温度を保持し、送信結果不明のときはそのまま止まる', () => {
+  const school = preparedSchool({ properties: { ...CARE_PROPERTIES, ENABLE_COMMENT_TOPIC_CYCLE: 'true' },
+    geminiResponses: [careResponse('今の温度、ちょっと気になる。')] });
+  assert.equal(school.context.analyzeLatestImageAndLog().status, 'prepared');
+  const personal = personalWithPrepared(school, { chatFailure: new Error('connection closed') });
+  assert.equal(personal.context.postPreparedCommentToYouTube().status, 'error');
+  assert.equal(personal.state().youtube, 'unknown');
+  assert.equal(personal.context.diagnoseBotStatus().nextTopic, '温度');
+  assert.equal(personal.context.postPreparedCommentToYouTube().status, 'unknown');
+  assert.equal(personal.calls.chats.length, 1);
+});
+
+test('投稿の話題が違う文と、残餌不明や営繭中の食事の断定を採用しない', () => {
+  for (const [seq, text, data] of [
+    [0, '葉っぱが好き。', {}],
+    [2, '餌が残ってる。ちょっとうれしい。', { feedText: null }],
+    [2, '餌がまだある。ちょっとうれしい。', { feedText: '0%' }],
+    [2, '餌をもう少し食べたいな。', { stageText: '営繭', feedText: '38%' }]
+  ]) {
+    const h = preparedSchool({ properties: { ...CARE_PROPERTIES, ENABLE_COMMENT_TOPIC_CYCLE: 'true',
+      YOSAN_LIMITS_V1: JSON.stringify({ youtube: { topicSequence: seq } }) },
+      geminiResponses: [careResponse(text, data)] });
+    assert.equal(h.context.analyzeLatestImageAndLog().status, 'care_mismatch');
+    assert.equal(h.context.diagnoseBotStatus().recentIssues.school[0].code, 'care_topic_mismatch');
+    assert.equal(h.calls.logs.length, 0);
+  }
+});
+
+test('話題順を有効にしても一人称をたまに使い、旧プレビューを温度に流用しない', () => {
+  const h = preparedSchool({ randomDefault: 0, properties: CARE_PROPERTIES,
+    geminiResponses: [careResponse('ぼく、ここで一息つこう。'), careResponse('温度、ちょっと気になるな。')] });
+  assert.equal(h.context.previewSchoolAnalysis().status, 'preview');
+  h.context.configureCommentTopicCycle();
+  h.advance(120 * 60000);
+  const r = h.context.previewSchoolAnalysis();
+  assert.equal(r.status, 'preview');
+  assert.equal(r.feeling, 'ぼく、温度、ちょっと気になるな。');
+  assert.equal(h.calls.gemini.length, 2);
+  assert.equal(h.context.diagnoseBotStatus().nextTopic, '温度');
+});
