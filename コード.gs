@@ -2210,11 +2210,13 @@ function nextTopicSequence_(config) {
 
 function topicCommentPrompt_(topic) {
   const directions = [
-    '今回は温度だけ。temperatureTextの実測値と現在の令・段階の目安を比べる。範囲の記載がない目安は一点として扱う。値が目安から外れた回は、暑い・寒い・ちょうどよいと決めつけず、温度が気になるなど素直な一言にする。数値が読めないときは数字を作らない。',
-    '今回は湿度だけ。humidityTextの実測値を材料にする。資料の目安を快適・不快の境界にせず、湿度が高い・低いからつらいと断定しない。値が不明なら数字を作らない。',
-    '今回は餌だけ。feedTextに転記した残餌の表示があれば、餌の残り具合に対する気持ちを短く言う。本文はパーセントを読み上げない。不明なら餌が気になる程度に留める。眠・営繭・蛹・成虫では食べたい、食べている、と言わない。'
+    '今回は温度。temperatureTextの実測値と、今の齢・段階の目安を比べてから、今どう過ごしたいかを一言にする。目安に合うなら、今の温度でほっとする気持ちも使える。目安に幅がなければ一点として扱う。目安から外れた回は、暑い・寒い・快適と決めつけず、もう少し温度が上がったらゆっくりできそう、のように、目安に近づく方向に合った小さな願いを表す。',
+    '今回は湿度。humidityTextの実測値と段階別の目安を参考に、湿度についての小さな願いを書く。目安と比べて高い・低いと分かるときは、もう少し下がる・上がるとうれしい、のような願いにできる。資料にない快適・不快の境界を作らない。数値が読めないときは湿度の高低を断定しない。',
+    '今回は餌。feedTextの残餌表示と今の段階を参考に、食べる段階なら次のひと口を楽しみにするなど、本人がしたいことを書く。残量が不明なら量を断定しない。眠・営繭・蛹・成虫では食べたい、食べている、と言わず、今はごはんより休みたい、など段階に合う気持ちにする。'
   ];
-  return directions[topic] + ' 15〜30文字の普段の独り言。一つの話題で、本人の心の声を返す。';
+  return directions[topic] +
+    ' 判断に使った数字は必要なときだけ本文に入れる。読めない数字を作らない。写真1枚で普段との差や温湿度・餌の変化を言わない。' +
+    ' 「なんだか気になる」だけで終わらず、いま何をしたいか、何にほっとするか、小さな本音を15〜30文字の普段の話し言葉で一つ書く。例文は言い回しの参考にする。';
 }
 
 function validateTopicFeeling_(feeling, topic, observation) {
@@ -2224,6 +2226,11 @@ function validateTopicFeeling_(feeling, topic, observation) {
   if (!topicWords[topic].test(text) || topicWords.some(function (pattern, i) {
     return i !== topic && pattern.test(text);
   })) throw rearingMismatch_('care_topic_mismatch', feeling);
+  // 解析する写真は1枚なので、過去の測定値との比較は根拠にできない。
+  if ((topic === 0 || topic === 1) &&
+      /いつも(?:より|と.{0,5}違)|さっきより|前(?:より|と比べ)|昨日より|(?:温度|気温|室温|湿度).{0,10}(?:上がっ(?:た(?!ら)|てき)|下がっ(?:た(?!ら)|てき)|変わっ(?:た(?!ら)|てき))/.test(text)) {
+    throw rearingMismatch_('care_topic_mismatch', feeling);
+  }
   if (topic === 1 && observation.humidityPercent === null && /高め|低め|高い|低い/.test(text)) {
     throw rearingMismatch_('care_topic_mismatch', feeling);
   }

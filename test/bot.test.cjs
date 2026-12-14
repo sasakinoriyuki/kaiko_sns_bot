@@ -5352,3 +5352,16 @@ test('5齢24.2℃で適温か迷う文は採用するが、快適と断定する
   }
   assert.equal(h.calls.chats.length, 0);
 });
+
+test('温度の回で数字のない本人の願いを記録し、写真1枚から温度低下を断定する文を見送る', () => {
+  const h = preparedSchool({ randomDefault: 0.75, properties: { ...CARE_PROPERTIES, ENABLE_COMMENT_TOPIC_CYCLE: 'true' },
+    geminiResponses: [
+      careResponse('この温度、落ち着いてくれるといいな。', { temperatureText: '24.2℃', stageText: '5齢30日目' }),
+      careResponse('部屋の温度が下がってきたから、あたたまりたい。', { temperatureText: '24.2℃', stageText: '5齢30日目' })
+    ] });
+  assert.equal(h.context.analyzeLatestImageAndLog().status, 'prepared');
+  assert.equal(h.calls.logs[0][2], 'この温度、落ち着いてくれるといいな。');
+  h.advance(60000);
+  assert.equal(h.context.analyzeLatestImageAndLog().status, 'care_mismatch');
+  assert.equal(h.calls.logs.length, 1);
+});
